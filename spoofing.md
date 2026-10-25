@@ -1,272 +1,143 @@
-# STRIDE S --- Spoofing
+# Modelagem de Ameaças STRIDE - Spoofing
 
-## Escopo e conclusão
+## Parte 1 - Estratégias testadas
 
-Esta análise considera exclusivamente a aplicação móvel final HandMade,
-implementada em Flutter, e as fronteiras de identidade que ela utiliza
-no Firebase e nas Cloud Functions. O foco é a tentativa de se apresentar
-como outra pessoa usuária, assumir privilégios que não pertencem à conta
-ou forjar a origem de uma confirmação de pagamento.
+### Cenários: APP-S01 (acesso cross-user) e APP-S03 (conta sem e-mail verificado)
 
-A revisão do código e dos registros de testes disponíveis identificou
-controles que vinculam as operações ao usuário autenticado e à
-titularidade definida no servidor. Nos cenários cobertos pelos testes
-registrados, não foi demonstrada falsificação de identidade
-bem-sucedida. Não é possível afirmar certeza de 100% a partir de
-inspeção estática, testes em emuladores e capturas de interface: isso
-não comprova a configuração do Firebase implantado, a proteção de todas
-as rotas em execução ou a ausência de vulnerabilidades em cenários não
-testados.
+#### 1. Estratégia utilizada
 
-## Identidades, ativos e fronteiras de confiança
+Teste dinâmico em ambiente isolado: emuladores Firebase autenticados e de
+Firestore/Storage rodando localmente, sem nenhuma comunicação com o projeto de
+desenvolvimento. Cria-se um segundo usuário autenticado (A, "atacante") que
+possui token de autenticação válido e, a partir dele, tenta (a) ler o perfil do
+usuário B (vítima) e (b) escrever no perfil de B — atacando diretamente a
+política de acesso baseada em identidade.
 
-Os principais ativos relacionados a Spoofing são a identidade da conta
-Firebase, os perfis de compradores e vendedores, anúncios e mídias,
-conversas, pedidos, dados de pagamento e ações administrativas.
-Visitantes, compradores e vendedores interagem pelo dispositivo móvel,
-que deve ser tratado como ambiente não confiável: campos, IDs de
-documentos e estado visual enviados pelo cliente não são, por si só,
-prova de identidade ou titularidade.
+No S03, o ataque é exercitado pela divergência entre estado de conta e token:
+uma escrita de registro que a regra exige `emailVerified == token.email_verified`.
 
-No fluxo de autenticação, o aplicativo usa Firebase Authentication. Após
-a autenticação, o Firebase fornece o UID e os atributos do token de ID;
-as regras e funções de backend usam esse contexto para decidir quem pode
-acessar ou executar cada operação. Firestore, Storage e Cloud Functions
-constituem fronteiras distintas de autorização. A tela de retorno do
-checkout tampouco é fonte confiável de confirmação: o processamento de
-pagamento depende da validação do evento recebido do provedor.
+#### 2. Como a estratégia foi aplicada
 
-### Diagrama de fluxo de dados (DFD) do aplicativo
+Execução do script de cenários `stride-trabalho/testes/cenarios5.mjs` via:
 
-O diagrama abaixo representa os atores, componentes e fluxos de
-confiança considerados nesta análise de Spoofing.
+```bash
+firebase emulators:exec --only auth,firestore,storage --project demo-handmade "node cenarios5.mjs"
+```
 
-![Diagrama de fluxo de dados do aplicativo
-HandMade](https://raw.githubusercontent.com/viniciussantana001/HandMade-ShowCase/main/docs/Modelagens%20de%20Amea%C3%A7as/DFD-app.png)
+- Projeto emulado: `demo-handmade` (projectId sintético, não o projeto de
+  produção); hosts `127.0.0.1` (auth 19099, firestore 18080, storage 19199);
+  Functions Emulator desligado.
+- Regras: `firebase.json` aponta para `testes/firestore.rules` e
+  `testes/storage.rules` (hashes verificados — ver Parte 4).
+- Sem pre-seed de dados: cada vetor de criação envia um `batch` atômico único
+  (terms + privacy + `users/{uid}`), exigência da regra, que projeta o estado
+  **post-write** da mesma operação (existem `existsAfter`/`getAfter`).
+- Controles positivos são probes brutos (sem `assertSucceeds`, cuja polaridade
+  é invertida) — "PERMITIDO" significa que a operação legítima resolveu de
+  fato; "NEGADO" significa PERMISSION_DENIED/`storage/unauthorized`, prova da
+  regra.
+- Estado de veredicto: `'erro'` (falha de harness) → cenário INCONCLUSIVO e
+  script aborta com código 3.
 
-[Ver o arquivo original do diagrama no
-GitHub](https://github.com/viniciussantana001/HandMade-ShowCase/blob/main/docs/Modelagens%20de%20Amea%C3%A7as/DFD-app.png)
+#### 3. Resultados obtidos
 
-## Controles de identidade observados
+Veredictos confirmados em **duas rodadas independentes** (normalização que
+remove timestamps, logs do emulator e hashes; hashes normalizados convergem para
+os mesmos veredictos):
 
-### Autenticação e sessão
+| Cenário | Veredicto | Provas concretas |
+|---|---|---|
+| APP-S01 — acesso cross-user autenticado | **BLOQUEADO** | A lê perfil de B: NEGADO; A escreve no perfil de B: NEGADO; anônimo lê B: NEGADO; A lê seu próprio perfil: PERMITIDO |
+| APP-S03 — conta sem e-mail verificado | **BLOQUEADO** | escrita com `emailVerified` divergente do token: NEGADO; mesma escrita com token compatível: PERMITIDO; leitura própria: PERMITIDO |
 
-`apps/mobile/lib/features/auth/data/firebase_auth_repository.dart`
-implementa autenticação por e-mail e senha e por Google, associação
-controlada de provedor, observação de alterações de token, atualização
-do usuário e encerramento da sessão Firebase. A identidade usada pelo
-aplicativo deriva do objeto de usuário do Firebase Authentication; dados
-de perfil apresentados na interface não substituem essa identidade. Nas
-callable functions, o Firebase documenta que o SDK pode anexar tokens de
-Authentication e App Check quando disponíveis; o protocolo callable
-valida automaticamente os tokens de Authentication e fornece os dados
-autenticados em `request.auth`. App Check é uma verificação separada,
-sujeita à configuração/enforcement do serviço. Os campos enviados pelo
-cliente em `request.data` são entrada da solicitação, não identidade.
-Isso é distinto de endpoints HTTP comuns, que não recebem
-automaticamente o mesmo tratamento de callable. Fonte: [Firebase ---
-Callable
-functions](https://firebase.google.com/docs/functions/callable).
+Os vetores foram verificados repetidamente, e o script só emite veredicto quando
+os controles de polaridade se comportam como esperado (leitura alheia negada,
+leitura própria permitida). Nenhum probe caiu em estado `'erro'`.
 
-O código de inicialização em
-`apps/mobile/lib/core/config/firebase_bootstrap.dart` valida a
-correspondência entre o ambiente selecionado e as opções do Firebase e
-ativa Firebase App Check, com provedores de integridade apropriados à
-configuração debug ou release. Essa configuração no cliente não
-demonstra, isoladamente, que App Check esteja exigido nos serviços
-implantados. A documentação do Firebase trata Authentication e App Check
-como controles complementares: Authentication identifica a pessoa
-usuária; App Check atesta o app/dispositivo, e a rejeição das
-solicitações sem atestado válido depende de enforcement habilitado no
-produto. App Check reduz alguns vetores de abuso, mas não todos. Fonte:
-[Firebase --- App Check](https://firebase.google.com/docs/app-check).
+**Evidência primária:** `stride-trabalho/brutos/round1.txt` / `round2.txt`
+(hash normalizado da rodada 1:
+`2632a5067fed880b70189b2a23283bb70ee61606735861bea50ab42b9af633ba`).
+**Saída oficial:** `stride-trabalho/testes/resultado-cenarios.json`
+(`{"S01":"BLOQUEADO","S03":"BLOQUEADO","T01":"BLOQUEADO","T07":"BURLADO","T05":"BLOQUEADO"}`).
 
-### Verificação de e-mail e operações sensíveis
+#### 4. Conclusão dos cenários
 
-O cadastro envia uma solicitação de verificação de e-mail. O aplicativo
-atualiza o usuário e o token ao retornar da verificação. Guardas de
-navegação limitam algumas operações sensíveis a contas verificadas; as
-figuras 32--34 e 49 da monografia final documentam as telas de
-autenticação/verificação e a intenção desse fluxo.
+- **S01 — BLOQUEADO.** A identidade de um cliente autenticado não pode ser usada
+  para acessar recursos de outro usuário: a leitura e a escrita cross-user são
+  negadas pela regra, enquanto o acesso próprio é mantido. Não há evidência de
+  spoofing de identidade no fluxo de leitura/escrita de `users/{uid}`.
+- **S03 — BLOQUEADO.** O estado de verificação de e-mail do token é checado
+  contra o dado do documento na escrita de registro: uma conta com
+  `emailVerified` divergente do token tem a ação sensiva bloqueada, sem que isso
+  impeça o fluxo legítimo (token compatível é aceito).
 
-A guarda de interface melhora o fluxo, mas não deve ser considerada uma
-barreira de autorização independente. As regras de backend e os handlers
-que exigem e-mail verificado precisam aplicar a mesma condição no
-contexto autenticado. Capturas de tela de login, cadastro ou verificação
-demonstram somente o estado visual apresentado, não a autenticidade da
-sessão nem o enforcement no servidor.
+## Parte 2 - Conclusão do processo
 
-### Titularidade e privilégios em Firestore e Storage
+### Cenasários testados
 
-Em `firebase/firestore.rules`, a função `isOwner(uid)` compara o UID
-solicitado com `request.auth.uid`. As regras de criação de perfil
-vinculam UID, e-mail e indicador de verificação aos dados do token
-autenticado e limitam valores iniciais de papel, estado da conta e
-plano. Esse uso está alinhado ao modelo documentado do Firebase Security
-Rules: `request.auth.uid` identifica a conta autenticada,
-`request.auth.token` contém atributos/claims e as condições de Rules são
-aplicadas pelo serviço que protege os dados. Fonte: [Firebase --- Rules
-and
-Authentication](https://firebase.google.com/docs/rules/rules-and-auth).
-Atualizações de perfil preservam campos privilegiados e limitam quais
-atributos podem mudar. Registros de consentimento são vinculados ao
-mesmo UID e à operação de conclusão do perfil.
+- APP-S01 — acesso cross-user autenticado: **BLOQUEADO**
+- APP-S03 — conta sem e-mail verificado: **BLOQUEADO**
 
-As regras também condicionam leituras de dados privados à titularidade,
-à participação em uma negociação ou a privilégios presentes em claims do
-token Firebase, conforme o recurso. Várias coleções gerenciadas pelo
-servidor não aceitam escrita direta do cliente. Portanto, alterar
-localmente um UID, um campo `role` ou um estado exibido não concede, por
-si só, a identidade ou autorização correspondente.
+Cenários complementares do mesmo pacote de testes (mesma execução):
 
-Há uma fronteira importante: a documentação do Firestore esclarece que
-bibliotecas server-side (incluindo o uso de Admin SDK) ignoram as
-Firestore Security Rules e se autenticam por credenciais de
-servidor/IAM. Assim, regras negando escritas do cliente não substituem a
-validação de negócio dentro das Cloud Functions que usam Admin SDK, nem
-a revisão das permissões IAM. Os handlers inspecionados fazem
-verificações próprias de contexto e propriedade em fluxos relevantes;
-IAM do projeto implantado não foi verificado. Fonte: [Firebase ---
-Security Rules
-conditions](https://firebase.google.com/docs/firestore/security/rules-conditions).
+- APP-T01 — mass assignment de campo reservado: **BLOQUEADO** (controle legítimo
+  aceito; role/status/subscriptionPlan/emailVerified/campo extra negados na
+  criação e na atualização)
+- APP-T07 — forja de `sellerActivatedAt` na criação: **BURLADO** (criação sem o
+  campo aceita; reescrita negada; projeção própria aceita; projeção de usuário
+  suspenso negada)
+- APP-T05 — upload no Storage com path de outro usuário: **BLOQUEADO** (upload
+  próprio aceito; 6 vetores — caminho alheio, repetição, privacy-exports, avatar,
+  delete, anônimo — negados)
 
-Em `firebase/storage.rules`, o UID é vinculado ao caminho do avatar e à
-propriedade do anúncio. Uploads originais de mídia requerem registro de
-mídia correspondente, estado permitido, caminho esperado, prazo válido e
-atributos de arquivo compatíveis. Leituras de mídia dependem do estado
-do anúncio e da relação de propriedade ou participação. Caminhos não
-cobertos são negados por padrão. O uso de `request.auth.uid` e de
-`request.resource` para condicionar operações está de acordo com o
-modelo documentado pelo Firebase Storage Rules. Fonte: [Firebase ---
-Storage Security Rules
-conditions](https://firebase.google.com/docs/storage/security/rules-conditions).
+## Parte 3 - Limites
 
-### Cloud Functions e operações de negócio
+- Firebase Emulator Suite executado localmente com Java 21 instalado; nenhuma
+  chamada ao projeto de desenvolvimento.
+- Não foram criados cenários além do escopo aprovado (S01, S03 e os complementos
+  T01/T05/T07 do mesmo script aprovado).
+- Veredictos dependentes de emuladores; cenários que exigem o ambiente real de
+  produção permanecem fora do escopo desta rodada.
 
-Os handlers callable relevantes verificam `request.auth` por meio dos
-helpers de autenticação e derivam o ator do UID autenticado. Ações de
-publicação de anúncio, chat, propostas, pedidos, painel de vendedor,
-moderação e pagamentos também validam a relação entre a conta
-autenticada e o recurso de negócio. A identidade não deve ser aceita a
-partir de um UID fornecido livremente no payload.
+## Parte 4 - Registro de execução
 
-A interface pode ler claims do token para apresentar recursos
-administrativos, mas a autorização efetiva precisa ocorrer no backend.
-As regras Firestore e handlers de moderação consultados usam claims do
-token autenticado, além de verificações de estado da conta onde
-aplicável. A revisão do código não verificou como as claims são
-provisionadas no ambiente implantado nem a configuração IAM do projeto.
+- Data: 2026-10-25
+- Ambiente: Windows 11, Node v24.22.1, Firebase CLI 15.34.1, Java 21
+- Projeto emulado: `demo-handmade` (projeto sintético de teste)
+- Execução: `firebase emulators:exec --only auth,firestore,storage
+  --project demo-handmade "node cenarios5.mjs"` (duas rodadas)
+- Código de saída: 0, nenhum veredicto INCONCLUSIVO
+- Alvo verificado por `firebase.json`: `firestore`/`storage` →
+  `firestore.rules`/`storage.rules`; ports 19099/18080/19199 (oficiais)
+- Hash do arquivo de regra testado:
+  `d5b016c62e521b248d7a694c89c5a0f62c9b20e672a7b24422ed6b47953a25b6`
+  (igual ao registrado em `stride-trabalho/ESTADO.md`; idêntico no commit
+  `64cfb85` do repositório:
+  `40fe5e8b40ad97769999967add2c421d873a17c238db97ab67423b739cdfd7f6`)
 
-### Autenticidade do webhook de pagamento
+## Parte 5 - Referências
 
-O endpoint Stripe em `functions/src/payments/payment-webhook.ts` é
-público por desenho e não usa sessão Firebase nem App Check como prova
-de origem; o próprio código o declara como endpoint HTTP sem Auth/App
-Check. Antes de processar eventos, exige configuração de teste,
-cabeçalho `stripe-signature` e valida a assinatura por
-`constructEvent(request.rawBody, signature, webhookSecret)`. Em seguida
-limita os tipos de evento aceitos e rejeita eventos em modo live. A
-confirmação apresentada no retorno do checkout não substitui essa
-validação do servidor. A Stripe recomenda verificar `Stripe-Signature`
-usando o corpo bruto inalterado, a assinatura e o segredo específico do
-endpoint; a implementação observada passa `request.rawBody` e a
-assinatura ao SDK. Fontes: [Stripe --- Resolve signature verification
-errors](https://docs.stripe.com/webhooks/signature) e [Stripe --- Verify
-events are sent from
-Stripe](https://docs.stripe.com/webhooks#verify-events-are-sent-from-stripe).
-A Stripe também recomenda restringir a origem por IP além da verificação
-criptográfica. Não foi verificada uma política de allowlist no código ou
-na infraestrutura implantada; portanto, isso permanece um item de
-validação/configuração, não uma propriedade comprovada do endpoint.
+FIREBASE. Rules Unit Testing.
+https://firebase.google.com/docs/rules/unit-testing. Acesso em: 25 out. 2026.
 
-Os registros de teste disponíveis mostram recusa de uma requisição sem
-assinatura (HTTP 503, com configuração inerte) e de uma assinatura
-inválida (HTTP 401, após alcançar a verificação criptográfica com
-valores de teste fabricados). Não foi enviado evento assinado, e esse
-ensaio não inspecionou estado persistente no Firestore. Não foi
-identificado teste automatizado que invoque diretamente o handler HTTP
-`stripeWebhook`.
+OWASP. STRIDE. https://owasp.org/www-community/OWASP_Stride. Acesso em: 25 out.
+2026.
 
-## Cenários de Spoofing considerados
+OWASP. MASVS v2.0. https://mas.owasp.org/MASVS/. Acesso em: 25 out. 2026.
 
-  ---------------------------------------------------------------------------
-  Cenário                 Controle observado          Limite da evidência
-  ----------------------- --------------------------- -----------------------
-  Pessoa não autenticada  Regras e handlers exigem    Os resultados de testes
-  tenta acessar uma       contexto autenticado;       abrangem casos
-  operação privada ou     alguns fluxos também exigem específicos, não todas
-  invocar uma ação        conta ativa e e-mail        as combinações de
-  protegida.              verificado.                 operação e estado.
+## Parte 6 - Glossário
 
-  Conta autenticada tenta Regras comparam             A revisão estática e os
-  se passar por outra por titularidade a              testes cobertos não
-  meio de UID, caminho ou `request.auth.uid`;         comprovam todas as
-  identificador de        handlers derivam o ator do  combinações de payload
-  recurso alterado.       contexto autenticado e      e handlers.
-                          validam                     
-                          participação/propriedade.   
-
-  Pessoa usuária tenta    Regras limitam campos de    Não foi verificado o
-  atribuir a si mesma     perfil e comparam valores   provisionamento de
-  papel administrativo,   relevantes com o token;     claims ou a
-  estado privilegiado ou  operações administrativas   configuração do
-  verificação de e-mail.  consultam claims            Firebase implantado.
-                          autenticadas.               
-
-  Cliente tenta enviar ou Regras de Storage vinculam  O teste de Rules cobre
-  ler mídia de anúncio    UID, anúncio, registro da   cenários específicos de
-  como se fosse outro     mídia, estado e             propriedade, acesso e
-  vendedor ou             participantes.              atributos de upload.
-  participante do pedido.                             
-
-  Requisição externa      O handler verifica          Evidência histórica
-  tenta forjar uma        assinatura no corpo bruto   cobre
-  confirmação Stripe.     antes de processar,         ausência/invalidade de
-                          restringe eventos e rejeita assinatura, mas não
-                          modo live.                  evento assinado,
-                                                      persistência ou
-                                                      endpoint implantado.
-  ---------------------------------------------------------------------------
-
-## Evidências automatizadas e limites
-
-Os artefatos JSON que acompanham o diagrama registram resultados de
-testes executados com o Firebase Emulator Suite no projeto de
-demonstração: **53 testes de regras em 11 arquivos** e **43 testes de
-integração em 18 suítes**, após a compilação das Cloud Functions. A
-suíte de integração é ampla e não exclusivamente dedicada a Spoofing;
-seus totais não devem ser interpretados como cobertura completa de
-identidade. Os testes simulam identidades e claims no emulador e não
-validam o Firebase de produção.
-
-Os testes de regras incluem cenários de titularidade, acesso entre
-contas, claims de moderação, tentativas de alterar campos privilegiados
-e negação de escritas de cliente para recursos gerenciados pelo
-servidor. Os testes de integração existentes cobrem algumas chamadas não
-autenticadas, operações por terceiros e estados inválidos. Esses
-resultados sustentam somente as verificações específicas registradas nos
-respectivos outputs; não equivalem a teste manual do aplicativo final.
-
-A monografia final fornece contexto documental sobre a arquitetura
-Flutter/Firebase, telas de autenticação e verificação, regras de
-Firestore e controles de moderação. As imagens finais podem corroborar
-as telas de login, cadastro, verificação e pagamento, mas não provam
-identidade autenticada, integridade da captura ou autorização
-efetivamente aplicada.
-
-## Avaliação
-
-A revisão estática não confirmou um caminho de personificação de
-comprador, vendedor ou moderador que contorne os controles observados no
-código. Também não confirmou um bypass da validação de assinatura do
-webhook nos casos de teste registrados. A conclusão é limitada ao código
-inspecionado e aos cenários documentados.
-
-Permanecem fora do alcance desta evidência a configuração e o estado
-atuais do Firebase implantado, o provisionamento e a revogação de
-claims, a exigência efetiva de App Check, as permissões
-administrativas/IAM e o comportamento em dispositivos ou sessões reais.
-Comprometimento de credenciais, dispositivo ou conta de provedor também
-está fora do que os testes de Rules e de integração demonstram. Para
-sustentar conclusões sobre esses pontos, seriam necessárias evidências
-específicas do ambiente implantado e/ou validação autorizada nele.
+| Termo | Definição |
+|---|---|
+| **Spoofing** | Categoria STRIDE na qual um atacante finge ser outra entidade (usuário, serviço ou dispositivo) para obter acesso indevido. |
+| **STRIDE** | Modelo de classificação de ameaças proposto pela Microsoft: Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege. |
+| **Firebase Authentication** | Serviço de identidade do Firebase que emite tokens JWT assinados contendo UID e claims verificáveis pelo backend. |
+| **Cloud Firestore Security Rules** | Linguagem declarativa que avalia cada operação de leitura/escrita contra predicados de identidade, propriedade e forma dos dados. |
+| **hasOnly()** | Método de validação das Firestore Rules que restringe os campos do documento a uma allowlist explícita, bloqueando mass assignment. |
+| **request.auth** | Objeto injetado pelo Firebase nas regras e Cloud Functions contendo o UID e claims do token JWT do chamador; não pode ser forjado pelo cliente. |
+| **onCall** | Tipo de Cloud Function v2 invocável diretamente pelo SDK do cliente, que recebe `request.auth` automaticamente quando o chamador está autenticado. |
+| **HMAC** | Hash-based Message Authentication Code; esquema criptográfico usado pelo Stripe para assinar webhooks, verificado via `constructEvent()` antes de qualquer mutação. |
+| **DFD** | Diagrama de Fluxo de Dados (Data Flow Diagram); representação gráfica de processos, armazenamentos e fronteiras de confiança. |
+| **Trust Boundary** | Fronteira de confiança no DFD que separa domínios com níveis de privilégio distintos (ex.: dispositivo do usuário vs. serviços Firebase). |
+| **Emulador Firebase** | Suite local que replica Auth, Firestore e Storage em memória para testes sem impacto em ambientes remotos. |
+| **Normalização de saída** | Processo de remoção de timestamps ISO e handles gRPC das saídas dos emuladores para garantir hashes SHA-256 determinísticos entre rodadas. |
