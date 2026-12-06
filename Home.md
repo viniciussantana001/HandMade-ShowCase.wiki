@@ -95,7 +95,7 @@ A modelagem STRIDE do projeto está documentada nesta wiki, um item por categori
 
 | Integrante | Função | Seções que assina |
 |---|---|---|
-| Vinicius Santana dos Santos | Gerenciamento do projeto e requisitos | 1.1 a 1.3, 1.6, 2.1 |
+| Vinicius Santana dos Santos | Gerenciamento do projeto, requisitos e backend do aplicativo | 1.1 a 1.3, 1.6, 2.1 |
 | Yago Smith da Silva | Pesquisa de campo, viabilidade e mercado | 1.4, 1.5, 2.2, 3.1, 6.1, 7.1 |
 | Nathan Costa Batista | Front-end, prototipagem e UI/UX | 4.1 a 4.4, 4.7, 4.8 |
 | Thomaz de Moraes Teixeira | Modelagem, testes e conformidade | 4.5, 4.6, 5.1, 8.1, Testes, Referências |

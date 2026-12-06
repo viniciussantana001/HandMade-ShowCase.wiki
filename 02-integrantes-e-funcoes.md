@@ -11,7 +11,7 @@ trabalho.
 
 | Integrante | Função principal | Área técnica no repositório |
 |---|---|---|
-| **Vinicius Santana dos Santos** | Gerenciamento do projeto e requisitos | `README.md`, monografia, cronograma |
+| **Vinicius Santana dos Santos** | Gerenciamento do projeto, requisitos e backend do aplicativo | `functions/`, `apps/mobile/`, `README.md`, monografia |
 | **Yago Smith da Silva** | Pesquisa de campo, viabilidade e estudo de mercado | `documentos/qualidade/evidencias/` |
 | **Nathan Costa Batista** | Desenvolvimento front-end, prototipagem e UI/UX | `prototipo/`, `documentos/telas/` |
 | **Thomaz de Moraes Teixeira** | Modelagem de dados, testes e conformidade legal | `documentos/diagramas/`, `documentos/qualidade/` |
@@ -26,6 +26,8 @@ monografia precisam contar a mesma história, com os mesmos números.
 - Planejamento das etapas e acompanhamento do cronograma.
 - Consolidação dos requisitos levantados em especificação utilizável pela equipe.
 - Manutenção do `README.md` e da estrutura de navegação da Wiki.
+- Backend do aplicativo em Flutter/Firebase: Cloud Functions, regras de acesso, integração de
+  pagamentos em Stripe Sandbox/Test e automação de entrega.
 - Revisão final de consistência antes de cada entrega.
 
 **Seções que assina:** [Introdução](01-introducao), esta página,
@@ -97,7 +99,7 @@ projeto:
 | Função sugerida | Quem exerce | Observação |
 |---|---|---|
 | Desenvolvimento front-end | Nathan | Protótipo React concluído |
-| Desenvolvimento back-end | Thomaz (modelagem) | Sem implementação: o protótipo é client-side; o backend é o Firebase planejado |
+| Desenvolvimento back-end | Vinicius | Backend Firebase do aplicativo em Development: Cloud Functions, regras de acesso e Stripe Sandbox/Test. A modelagem de dados é assinada por Thomaz |
 | Banco de dados | Thomaz | DER e diagrama de classes; 13 coleções mapeadas |
 | Documentação | Vinicius | Wiki, README e monografia |
 | Testes | Thomaz | 94 testes, 36 fluxos, 48 telas auditadas |
